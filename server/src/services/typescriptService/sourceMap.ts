@@ -241,8 +241,10 @@ export function mapBackRange(fromDocumnet: TextDocument, to: ts.TextSpan, source
 
   for (const sourceMapNode of sourceMap[filePath]) {
     if (to.start >= sourceMapNode.to.start && to.start + to.length <= sourceMapNode.to.end) {
-      const mappedStart = sourceMapNode.offsetBackMapping[to.start];
-      const mappedEnd = sourceMapNode.offsetBackMapping[to.start + to.length];
+      // Sparse mappings may omit a nested diagnostic's exact endpoints.
+      // Keep the containing expression visible instead of emitting NaN positions.
+      const mappedStart = sourceMapNode.offsetBackMapping[to.start] ?? sourceMapNode.from.start;
+      const mappedEnd = sourceMapNode.offsetBackMapping[to.start + to.length] ?? sourceMapNode.from.end;
 
       return {
         start: fromDocumnet.positionAt(mappedStart),

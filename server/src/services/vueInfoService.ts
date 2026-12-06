@@ -87,6 +87,8 @@ export interface PropInfo {
   isBoundToModel: boolean;
   documentation?: string;
   typeString?: string;
+  /** Type comes from the exported component instance's public $props. */
+  fromPublicProps?: '$props' | 'instance';
 }
 export interface DataInfo {
   name: string;

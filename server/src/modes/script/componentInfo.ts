@@ -102,7 +102,11 @@ export function analyzeDefaultExportExpr(
 
   const insertInOptionAPIPos = getInsertInOptionAPIPos(tsModule, defaultExportType, checker);
   const emits = getEmits(tsModule, defaultExportType, checker);
-  const props = getProps(tsModule, defaultExportType, checker, vueVersion);
+  const moduleSymbol = checker.getSymbolAtLocation(defaultExportNode.getSourceFile());
+  const exportSymbol =
+    moduleSymbol && checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.name === 'default');
+  const exportedType = exportSymbol && checker.getTypeOfSymbolAtLocation(exportSymbol, defaultExportNode);
+  const props = getProps(tsModule, defaultExportType, checker, vueVersion, exportedType);
   const data = getData(tsModule, defaultExportType, checker);
   const computed = getComputed(tsModule, defaultExportType, checker);
   const methods = getMethods(tsModule, defaultExportType, checker);
@@ -345,11 +349,19 @@ function getProps(
   tsModule: RuntimeLibrary['typescript'],
   defaultExportType: ts.Type,
   checker: ts.TypeChecker,
-  vueVersion: VueVersion
+  vueVersion: VueVersion,
+  exportedType?: ts.Type
 ): PropInfo[] | undefined {
+  const declaredProps = getClassAndObjectInfo(tsModule, defaultExportType, checker, getClassProps, getObjectProps);
+  const publicProps = getPublicProps(tsModule, exportedType ?? defaultExportType, checker);
   const result: PropInfo[] = markPropBoundToModel(
     defaultExportType,
-    getClassAndObjectInfo(tsModule, defaultExportType, checker, getClassProps, getObjectProps)
+    publicProps?.map(prop => {
+      const declared = declaredProps.find(candidate => candidate.name === prop.name);
+      return declared
+        ? { ...prop, required: declared.required, hasObjectValidator: declared.hasObjectValidator }
+        : prop;
+    }) ?? declaredProps
   );
 
   return result.length === 0 ? undefined : result;
@@ -595,6 +607,47 @@ function getProps(
 
     return undefined;
   }
+}
+
+export function getPublicProps(
+  tsModule: RuntimeLibrary['typescript'],
+  componentType: ts.Type,
+  checker: ts.TypeChecker
+): PropInfo[] | undefined {
+  const signature = componentType.getConstructSignatures()[0];
+  const instanceType = signature ? checker.getReturnTypeOfSignature(signature) : componentType;
+  const vue2Props =
+    componentType.aliasSymbol?.name === 'ExtendedVue'
+      ? componentType.aliasTypeArguments?.[4]
+      : instanceType.aliasSymbol?.name === 'CombinedVueInstance'
+      ? instanceType.aliasTypeArguments?.[4]
+      : undefined;
+  const propsSymbol = checker.getPropertyOfType(instanceType, '$props');
+  const declaration = propsSymbol?.valueDeclaration ?? propsSymbol?.declarations?.[0];
+  if (!vue2Props && (!propsSymbol || !declaration)) {
+    return undefined;
+  }
+  const propsType = vue2Props ?? checker.getTypeOfSymbolAtLocation(propsSymbol!, declaration!);
+  if (propsType.flags & (tsModule.TypeFlags.Any | tsModule.TypeFlags.Unknown)) {
+    return undefined;
+  }
+  const properties = checker.getPropertiesOfType(propsType);
+  if (properties.length === 0) {
+    return undefined;
+  }
+  return properties.map(property => {
+    const location = property.valueDeclaration ?? property.declarations?.[0] ?? declaration;
+    const propertyType = location ? checker.getTypeOfSymbolAtLocation(property, location) : undefined;
+    return {
+      name: property.name,
+      hasObjectValidator: true,
+      required: !(property.flags & tsModule.SymbolFlags.Optional),
+      isBoundToModel: false,
+      documentation: buildDocumentation(tsModule, property, checker),
+      typeString: propertyType ? checker.typeToString(propertyType) : undefined,
+      fromPublicProps: vue2Props ? 'instance' : '$props'
+    };
+  });
 }
 
 /**

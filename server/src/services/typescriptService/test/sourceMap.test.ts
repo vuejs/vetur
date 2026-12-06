@@ -5,10 +5,35 @@ import path from 'path';
 import fs from 'fs';
 import { getTemplateTransformFunctions } from '../transformTemplate';
 import { injectVueTemplate, parseVueTemplate } from '../preprocess';
-import { generateSourceMap } from '../sourceMap';
+import { generateSourceMap, mapBackRange } from '../sourceMap';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import { getFileFsPath } from '../../../utils/paths';
 import { trim } from 'lodash';
 
 const printer = ts.createPrinter();
+
+suite('sparse diagnostic source mappings', () => {
+  test('uses the containing expression when nested offsets have no exact mapping', () => {
+    const document = TextDocument.create('file:///sparse.vue', 'vue', 0, '0123456789');
+    const fileName = getFileFsPath(document.uri);
+    const range = mapBackRange(
+      document,
+      { start: 12, length: 4 },
+      {
+        [fileName]: [
+          {
+            from: { start: 2, end: 6, fileName },
+            to: { start: 10, end: 20, fileName: fileName + '.template' },
+            offsetMapping: {},
+            offsetBackMapping: { 10: 2, 20: 6 },
+            mergedNodes: []
+          }
+        ]
+      }
+    );
+    assert.deepStrictEqual(range, { start: { line: 0, character: 2 }, end: { line: 0, character: 6 } });
+  });
+});
 
 function processVueTemplate(templateCode: string) {
   const syntheticSourceFileName = 'synthetic.ts';

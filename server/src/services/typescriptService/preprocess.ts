@@ -346,11 +346,17 @@ function getWrapperRangeSetter(
   return wrapperNode => tsModule.setTextRange(wrapperNode, wrapped);
 }
 
-function convertChildComponentsInfoToSource(childComponents: ChildComponent[]) {
+export function convertChildComponentsInfoToSource(childComponents: ChildComponent[]) {
   let src = '';
   childComponents.forEach(c => {
     const componentDataInterfaceName = componentDataName + '__' + snakeCase(c.name);
     const componentHelperInterfaceName = componentHelperName + '__' + snakeCase(c.name);
+    const publicPropsTypeName = componentDataInterfaceName + '__publicProps';
+    if (c.definition && c.info?.componentInfo.props?.some(p => p.fromPublicProps)) {
+      // Keep referenced interfaces in the component module's scope instead of stringifying them.
+      const modulePath = JSON.stringify(c.definition.path.replace(/\\/g, '/'));
+      src += `\ntype ${publicPropsTypeName} = InstanceType<typeof import(${modulePath}).default>;\n`;
+    }
 
     const propTypeStrings: string[] = [];
     c.info?.componentInfo.props?.forEach(p => {
@@ -362,7 +368,10 @@ function convertChildComponentsInfoToSource(childComponents: ChildComponent[]) {
         typeKey += '?';
       }
 
-      if (p.typeString) {
+      if (p.fromPublicProps && c.definition) {
+        const propsAccess = p.fromPublicProps === '$props' ? "['$props']" : '';
+        propTypeStrings.push(`${typeKey}: ${publicPropsTypeName}${propsAccess}[${JSON.stringify(p.name)}]`);
+      } else if (p.typeString) {
         propTypeStrings.push(`${typeKey}: ${p.typeString}`);
       } else {
         propTypeStrings.push(`${typeKey}: any`);
