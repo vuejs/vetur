@@ -77,7 +77,9 @@
     "vscode-uri": "^3.0.7",
     "vscode-web-custom-data": "^0.3.6",
     "vue-eslint-parser": "^9.1.0",
-    "vue-onsenui-helper-json": "^1.0.2"
+    "vue-onsenui-helper-json": "^1.0.2",
+    "vue-test-v2": "npm:vue@2.6.11",
+    "vue-test-v3": "npm:vue@3.2.47"
   },
   "scripts": {
     "compile": "rollup -c rollup.config.js",
