@@ -102,7 +102,7 @@ export function analyzeDefaultExportExpr(
 
   const insertInOptionAPIPos = getInsertInOptionAPIPos(tsModule, defaultExportType, checker);
   const emits = getEmits(tsModule, defaultExportType, checker);
-  const props = getProps(tsModule, defaultExportType, checker, vueVersion);
+  const props = getProps(tsModule, defaultExportType, checker, vueVersion, defaultExportNode);
   const data = getData(tsModule, defaultExportType, checker);
   const computed = getComputed(tsModule, defaultExportType, checker);
   const methods = getMethods(tsModule, defaultExportType, checker);
@@ -123,16 +123,18 @@ export function getDefaultExportNode(
   tsModule: RuntimeLibrary['typescript'],
   sourceFile: ts.SourceFile
 ): ts.Node | undefined {
-  const exportStmts = sourceFile.statements.filter(
-    st => st.kind === tsModule.SyntaxKind.ExportAssignment || st.kind === tsModule.SyntaxKind.ClassDeclaration
+  const statement = sourceFile.statements.find(
+    st =>
+      tsModule.isExportAssignment(st) ||
+      (tsModule.isClassDeclaration(st) && st.modifiers?.some(m => m.kind === tsModule.SyntaxKind.DefaultKeyword))
   );
-  if (exportStmts.length === 0) {
+  if (!statement) {
     return undefined;
   }
-  const exportNode =
-    exportStmts[0].kind === tsModule.SyntaxKind.ExportAssignment
-      ? (exportStmts[0] as ts.ExportAssignment).expression
-      : (exportStmts[0] as ts.ClassDeclaration);
+  const exportNode = tsModule.isExportAssignment(statement) ? statement.expression : statement;
+  if (tsModule.isIdentifier(exportNode)) {
+    return sourceFile.statements.find(st => tsModule.isClassDeclaration(st) && st.name?.text === exportNode.text);
+  }
 
   return getNodeFromExportNode(tsModule, exportNode);
 }
@@ -345,14 +347,66 @@ function getProps(
   tsModule: RuntimeLibrary['typescript'],
   defaultExportType: ts.Type,
   checker: ts.TypeChecker,
-  vueVersion: VueVersion
+  vueVersion: VueVersion,
+  node: ts.Node
 ): PropInfo[] | undefined {
-  const result: PropInfo[] = markPropBoundToModel(
-    defaultExportType,
-    getClassAndObjectInfo(tsModule, defaultExportType, checker, getClassProps, getObjectProps)
-  );
+  const result: PropInfo[] = getClassAndObjectInfo(tsModule, defaultExportType, checker, getClassProps, getObjectProps);
 
-  return result.length === 0 ? undefined : result;
+  // The options object describes validators, but its enclosing call returns the
+  // component constructor. Class components already expose the instance here.
+  const component =
+    node.parent && tsModule.isCallExpression(node.parent) ? checker.getTypeAtLocation(node.parent) : defaultExportType;
+  const instance = component.getConstructSignatures()[0]?.getReturnType() ?? component;
+  const publicProps = instance.getProperty('$props');
+  const propsType = publicProps && checker.getTypeOfSymbolAtLocation(publicProps, node);
+  const typedProps = propsType && checker.getPropertiesOfType(propsType);
+
+  if (typedProps?.length) {
+    addTypedProps(typedProps, "['$props']");
+  } else if (vueVersion !== VueVersion.V30) {
+    // Vue 2.6 declares $props as Record<string, any>. Its fifth type
+    // argument is the actual set of props, exposed directly on the instance.
+    const type = component.aliasSymbol?.name === 'ExtendedVue' ? component : instance;
+    const props = type.aliasTypeArguments?.[4];
+    if (props && (type.aliasSymbol?.name === 'ExtendedVue' || type.aliasSymbol?.name === 'CombinedVueInstance')) {
+      addTypedProps(checker.getPropertiesOfType(props), '');
+    }
+  }
+
+  return result.length === 0 ? undefined : markPropBoundToModel(defaultExportType, result);
+
+  function addTypedProps(symbols: ts.Symbol[], accessor: string) {
+    const fileName = node.getSourceFile().fileName.replace(/\\/g, '/');
+    const instanceType = `InstanceType<typeof import(${JSON.stringify(fileName)}).default>`;
+    for (const symbol of symbols) {
+      const name = symbol.name;
+      const existing = result.find(p => p.name === name);
+      if (!existing && /^(?:key|ref|ref_for|ref_key|class|style|onVnode[A-Z].*)$/.test(name)) {
+        continue;
+      }
+      if (existing?.typeString && /^(?:string|boolean|number|symbol|Function|Date)$/.test(existing.typeString)) {
+        continue;
+      }
+      const type = checker.getTypeOfSymbolAtLocation(symbol, node);
+      if (type.flags & (tsModule.TypeFlags.Any | tsModule.TypeFlags.Unknown)) {
+        continue;
+      }
+      // Resolve aliases in the child module, not in the parent's template.
+      const typeString = `${instanceType}${accessor}[${JSON.stringify(name)}]`;
+      if (existing) {
+        existing.typeString = typeString;
+      } else {
+        result.push({
+          name,
+          typeString,
+          required: !(symbol.flags & tsModule.SymbolFlags.Optional),
+          hasObjectValidator: false,
+          isBoundToModel: false,
+          documentation: buildDocumentation(tsModule, symbol, checker)
+        });
+      }
+    }
+  }
 
   function markPropBoundToModel(type: ts.Type, props: PropInfo[]) {
     const vModelPropName = vueVersion === VueVersion.V30 ? 'modelValue' : 'value';
