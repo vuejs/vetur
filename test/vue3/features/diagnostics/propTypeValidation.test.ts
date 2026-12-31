@@ -11,6 +11,18 @@ describe('Should find prop type validation errors', () => {
     await testNoDiagnostics(rightUri);
   });
 
+  it('validates props inherited from Vue.with and allows omitted defaults', async () => {
+    await testDiagnostics(getDocUri('diagnostics/propTypeValidation/TypedParent.vue'), [
+      {
+        severity: DiagnosticSeverity.Error,
+        message: "Type 'number' is not assignable to type 'string'.",
+        range: sameLineRange(1, 16, 21),
+        source: 'Vetur',
+        code: 2322
+      }
+    ]);
+  });
+
   it('Shows errors for incorrect types', async () => {
     await testDiagnostics(wrongUri, [
       {

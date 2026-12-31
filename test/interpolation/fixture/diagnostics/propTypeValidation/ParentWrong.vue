@@ -1,7 +1,7 @@
 <template>
   <div>
     <js-child :str="count" :bool="count" :callback="count" :arr="[0, 1]" />
-    <ts-child :str="count" :bool="count" :callback="count" :arr="zeroToCount" />
+    <ts-child :str="count" :bool="count" :callback="count" :arr="zeroToCount" :item="count" />
   </div>
 </template>
 

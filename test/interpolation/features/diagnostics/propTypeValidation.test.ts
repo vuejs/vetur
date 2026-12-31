@@ -62,6 +62,13 @@ describe('Should find prop type valiation errors', () => {
         range: sameLineRange(3, 60, 63),
         source: 'Vetur',
         code: 2322
+      },
+      {
+        severity: DiagnosticSeverity.Error,
+        message: "Type 'number' is not assignable to type 'Item'.",
+        range: sameLineRange(3, 79, 83),
+        source: 'Vetur',
+        code: 2322
       }
     ]);
   });
